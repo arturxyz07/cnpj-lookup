@@ -83,10 +83,36 @@ export async function fetchCnpj(
 
     if (!response.ok) {
       const text = await response.text().catch(() => '')
-      const errorMessage =
-        response.status === 404
-          ? 'CNPJ não encontrado na BrasilAPI.'
-          : `Erro da API (${response.status}): ${text || 'sem corpo de resposta'}.`
+      let errorMessage: string
+
+      switch (response.status) {
+        case 400:
+          errorMessage =
+            'Requisição inválida para a BrasilAPI. Verifique se o CNPJ está correto e tente novamente.'
+          break
+        case 404:
+          errorMessage = 'CNPJ não encontrado na BrasilAPI.'
+          break
+        case 422:
+          errorMessage =
+            'A BrasilAPI considerou os dados inválidos (HTTP 422). Confirme o CNPJ e tente novamente.'
+          break
+        case 429:
+          errorMessage =
+            'Muitas consultas em pouco tempo (HTTP 429). Aguarde alguns segundos e tente novamente.'
+          break
+        default:
+          if (response.status >= 500 && response.status <= 599) {
+            errorMessage =
+              'A BrasilAPI está com instabilidade (erro 5xx). Tente novamente em instantes.'
+          } else {
+            errorMessage = `Erro ao consultar a BrasilAPI (HTTP ${response.status}). Tente novamente em instantes.`
+          }
+          if (text) {
+            errorMessage += ' Detalhes técnicos foram retornados pela API, mas não são necessários para o uso da tela.'
+          }
+          break
+      }
 
       const debug: RequestDebugInfo = {
         startedAt: startedAt.toISOString(),
@@ -116,6 +142,16 @@ export async function fetchCnpj(
     return { data: json, debug }
   } catch (error) {
     const finishedAt = new Date()
+    let friendlyMessage =
+      'Erro inesperado ao consultar a BrasilAPI. Tente novamente em instantes.'
+
+    if (error instanceof TypeError || (error instanceof Error && /Failed to fetch/i.test(error.message))) {
+      friendlyMessage =
+        'Erro de rede ao consultar a BrasilAPI. Verifique sua conexão com a internet ou tente novamente em alguns segundos.'
+    } else if (error instanceof Error && error.message) {
+      friendlyMessage = error.message
+    }
+
     const baseDebug: RequestDebugInfo = {
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
@@ -123,8 +159,7 @@ export async function fetchCnpj(
       status: 'error',
       httpStatus: null,
       url,
-      errorMessage:
-        error instanceof Error ? error.message : 'Erro inesperado ao consultar a BrasilAPI.',
+      errorMessage: friendlyMessage,
     }
 
     if (typeof error === 'object' && error && 'debug' in error) {
